@@ -150,7 +150,7 @@ export function truncationBanner(shownX: number, totalY: number, budgetTokens: n
   // a truncated packet was being treated as complete, so the answer stopped early
   // instead of making one targeted follow-up call.
   return `[!] TRUNCATED: showing ${shownX} of ${totalY} (~${budgetTokens}-token budget) — `
-    + `this section is INCOMPLETE: call blast_radius for the full dependent set, or get_node for one node's `
+    + `this section is INCOMPLETE: use blast_radius for dependents within a radius, or get_node for one node's `
     + `complete callers/callees, rather than answering from the visible rows`;
 }
 export function pointerLine(filePath: string, line: number, label?: string): string {

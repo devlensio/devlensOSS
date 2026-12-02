@@ -361,7 +361,7 @@ export function repoOverview(graphId: string, commitHash?: string) {
       totalNodes: ctx.result.stats.totalNodesAfterFilter,
       totalEdges: ctx.result.stats.totalEdgesAfterFilter,
     },
-    topNodes: ctx.result.stats.topScoringNodes,
+    topNodes: ctx.result.stats.topScoringNodes as Array<{ name: string; score: number; type: string; nodeId?: string }>,
     topFiles: ctx.result.stats.topScoringFiles,
   };
 }
@@ -956,13 +956,10 @@ export function architectureBrief(graphId: string, opts: ArchitectureBriefOpts =
   const overview = repoOverview(graphId, commitHash);
   const fresh = checkFreshnessInternal(graphId);
 
-  // Seed ids: map topScoringNodes (name/score/type) to actual node ids
+  // Older snapshots may not have stored node IDs on topScoringNodes.
   const topNodeIds = overview.topNodes
     .slice(0, maxModules)
-    .map((tn) => {
-      const match = ctx.result.allNodes.find((n) => n.name === tn.name && n.type === tn.type);
-      return match?.id;
-    })
+    .map((tn) => tn.nodeId ?? ctx.result.allNodes.find((n) => n.name === tn.name && n.type === tn.type)?.id)
     .filter((id): id is string => !!id);
 
   // Modules
@@ -1266,10 +1263,7 @@ export function onboardingTour(graphId: string, opts: OnboardingTourOpts = {}) {
   // Seed ids from top nodes
   const topNodeIds = overview.topNodes
     .slice(0, maxModules)
-    .map((tn) => {
-      const match = ctx.result.allNodes.find((n) => n.name === tn.name && n.type === tn.type);
-      return match?.id;
-    })
+    .map((tn) => tn.nodeId ?? ctx.result.allNodes.find((n) => n.name === tn.name && n.type === tn.type)?.id)
     .filter((id): id is string => !!id);
 
   const modules = buildModules(graphId, topNodeIds, commitHash);
@@ -1952,11 +1946,11 @@ function requireMicro(n: { businessSummary?: string }): string | undefined {
 function nextHintFor(intent: ResolveIntent): string {
   switch (intent) {
     case "pinpoint":
-      return "use get_node on a short id with include=['code'] (page long bodies with codeLines [start,end]); impact(direction='downstream') for structure";
+      return "use get_node with the full nodeId from IDMAP and include=['code']; page with codeLines [start,end]";
     case "reference-list":
-      return "each FILE line lists dependent locations; use impact(target=<symbol>) to re-run on one symbol";
+      return "each FILE line lists dependent locations; use blast_radius(target=<symbol>) to expand dependents";
     case "flow":
-      return "FLOW lines are call order; use get_node with include=['code'] to inspect a hop";
+      return "FLOW #n is a caller-local source position; use get_node with a full IDMAP nodeId and include=['code'] to verify a hop";
     case "security-audit":
       return "use resolve_context with intent='security-audit' for the full finding list";
     default:

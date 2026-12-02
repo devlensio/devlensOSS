@@ -75,7 +75,7 @@ describe("FLOW — call position", () => {
     );
     const legend = section(ordered.text, "LEGEND");
     expect(legend).toHaveLength(1);
-    expect(legend[0]).toContain("position inside caller");
+    expect(legend[0]).toContain("source position within caller, not runtime order");
     // FLOW still counts edges only
     expect(section(ordered.text, "FLOW")).toHaveLength(1);
 

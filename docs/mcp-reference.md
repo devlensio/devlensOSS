@@ -51,10 +51,20 @@ Five tools. `resolve_context` is the front door and answers most questions in a 
 | Tool | Key arguments | What it does |
 | :-- | :-- | :-- |
 | `resolve_context` | `task` (required), `intent?`, `focus?`, `tokenBudget?`, `repoPath?`, `commitHash?` | **The front door.** One call returns a task-shaped plain-text packet: an ANSWER line, ranked nodes with one-line meanings, call flow, involved files with matched-line snippets, and an id map — all within a token budget. Intents: `pinpoint`, `reference-list`, `flow`, `overview`, `concept`, `security-audit`, `exploratory` (default). The repo is resolved from the working folder. |
-| `find_symbols` | `query` (required), `limit?` | Cheap symbol lookup by name, path fragment, or concept words (lexical BM25F). Returns ranked nodeIds with `file:line` — no code, no structure. |
-| `get_node` | `node` (required), `include?`, `codeLines?`, `edgeTypes?` | Full detail for one node: technical/business/security summaries, callers, callees. Pass a nodeId from `resolve_context`/`find_symbols`, or a symbol name to auto-locate. `include=['code']` adds raw source (default: first 120 lines). `codeLines=[start,end]` pages it using absolute 1-based file lines (max 400 per call); the response banner names the next window. |
-| `impact` | `target?`, `direction?`, `radius?` — or `from`+`to` commits | Change impact. Default: upstream dependents of a symbol/node (what breaks if it changes); `direction='downstream'` reverses. `from`+`to` commit hashes switch to commit-range diff mode with per-change impact. Compact `file:line` refs. |
+| `find_symbols` | `query` (required), `limit?` | Cheap symbol lookup by name, path fragment, or concept words (lexical BM25F). Returns ranked symbols with `file:line` — no code, no structure. |
+| `get_node` | `node` (required), `include?`, `codeLines?`, `edgeTypes?` | Full detail for one node: technical/business/security summaries, callers, callees. Pass a full nodeId from `resolve_context`’s `IDMAP`, or a symbol name to auto-locate. `include=['code']` adds raw source (default: first 120 lines). `codeLines=[start,end]` pages it using absolute 1-based file lines (max 400 per call); the response banner names the next window. |
+| `blast_radius` | `target?`, `direction?`, `radius?` — or `from`+`to` commits | Change impact. Default: upstream dependents of a symbol/node (what breaks if it changes); `direction='downstream'` reverses. `from`+`to` commit hashes switch to commit-range diff mode with per-change impact. Compact `file:line` refs. |
 | `repo` | `action`: `list` \| `analyze` \| `freshness` \| `health` | Manage analyzed graphs: list repos, analyze a repo folder, compare the graph to the current HEAD, report summary coverage and circular-dependency groups. |
+
+### Reading call flow
+
+In `resolve_context(intent="flow")`, `[#3]` means the third recorded source position in that caller. `[#1,#3]` means two static sites for the same target, and `at=path:line` points to the recorded site. Positions can skip numbers and restart in each caller. They describe source order, not runtime execution or completion order.
+
+Use `get_node` with `include: ["metadata", "callees"]` to compare recorded `CALLS` occurrences with graph `CALLEES`. Use `include: ["code"]` to check branches, awaits, scheduling or calls the graph did not resolve. Older snapshots may lack positions; re-analyze to refresh structure.
+
+### How agents present the results
+
+A flow question can produce a Mermaid diagram or a numbered walkthrough, with source locations for key steps. Arrows represent graph relationships, not a runtime trace. A symbol lookup should lead with its declaration; a node explanation should quote only the source needed; an impact answer should separate direct and indirect dependencies and flag any limits.
 
 ### Tool schemas
 
@@ -65,16 +75,14 @@ resolve_context({
          | "concept" | "security-audit" | "exploratory",   // default: exploratory
   focus?: string[],                // nodeIds, symbol names or filePaths to center on
   tokenBudget?: number,            // 500..100000
-  repoPath?: string,               // only for multi-repo disambiguation
+  repoPath?: string,               // when the server cannot infer the correct checkout
   commitHash?: string,             // defaults to latest analyzed commit
 })
 // => { graphId, commitHash, intent, budget, origin, approxTokens,
 //      packet: string, provenance: { source, commitHash, analyzedAt, hasGit } }
 
 find_symbols({ query: string, limit?: number })   // 1..25, default 10
-// => { query, total, origin, needsReanalyze, commitHash,
-//      symbols: [{ nodeId, name, type, filePath, startLine, endLine,
-//                   relevance, exactMatch }] }
+// => ranked text lines with names, kinds, declaration locations and relevance
 
 get_node({ node: string, include?: ("metadata" | "callers" | "callees"
           | "technical" | "business" | "security" | "code")[],
@@ -82,11 +90,11 @@ get_node({ node: string, include?: ("metadata" | "callers" | "callees"
 // => summaries + callers + callees for one node; add "code" for raw source,
 //    and codeLines=[start,end] (absolute 1-based file lines) to page long bodies
 
-impact({ target?: string, direction?: "upstream" | "downstream" | "both",
+blast_radius({ target?: string, direction?: "upstream" | "downstream" | "both",
          radius?: number, from?: string, to?: string })
 // => compact file:line dependents (or commit-diff impact)
 
-repo({ action: "list" | "analyze" | "freshness" | "health", path?: string })
+repo({ action: "list" | "analyze" | "freshness" | "health", path?: string, repoPath?: string })
 ```
 
 `find_symbols` is the cheap locator; `resolve_context` is the answer. If you find
@@ -226,7 +234,7 @@ in that order; a query never errors because of index state.
 ### What breaks if I change this
 
 ```json
-// impact({ target: "createUser" })
+// blast_radius({ target: "createUser" })
 //   ⇒ compact file:line list of upstream dependents (what breaks), or use
 //     resolve_context with intent "reference-list" for the packet-shaped version.
 ```

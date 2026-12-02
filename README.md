@@ -168,7 +168,7 @@ mcp_servers:
 | `resolve_context` | Start with a question about the repo. Get ranked symbols, call flow, and file and line references within a token budget. |
 | `find_symbols` | Find symbols by name, path, or keywords. |
 | `get_node` | Inspect a symbol's callers, callees, available summaries, and optional source. |
-| `impact` | Check upstream dependents or downstream dependencies, or compare two analyzed commits. |
+| `blast_radius` | Check upstream dependents or downstream dependencies, or compare two analyzed commits. |
 | `repo` | List analyzed repos, analyze a folder, or check graph freshness and health. |
 
 [Full MCP reference and example responses](docs/mcp-reference.md)

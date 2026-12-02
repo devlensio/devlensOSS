@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { analyzeRepo, resolveContext, getNodeDetail, findSymbols } from "../core/queries.js";
 import * as tools from "./tools.js";
+import { architectureBrief, onboardingTour } from "../core/queries.js";
+import { invalidate } from "./graphCache.js";
 import { storage } from "devlensio";
 
 // End to end: a real analysis of a real temp repo, then the two surfaces the MCP
@@ -32,6 +34,42 @@ export function run(input: number): number {
   return third(c);
 }
 `;
+
+describe("architecture seeds", () => {
+  test("uses stored IDs to disambiguate names and still reads legacy rows", async () => {
+    const repo = createRepo({
+      "package.json": '{"name":"duplicate-names","version":"1.0.0"}',
+      "src/a.ts": "export function run() { return 1; }",
+      "src/b.ts": "export function run() { return 2; }",
+    });
+    let graphId: string | undefined;
+    try {
+      ({ graphId } = await analyzeRepo(repo));
+      const graph = storage.getGraph(graphId)!;
+      const matches = graph.allNodes.filter(n => n.name === "run" && n.type === "FUNCTION");
+      expect(matches).toHaveLength(2);
+      const [first, second] = matches;
+      const legacySeed = { name: "run", type: "FUNCTION", score: 10 };
+      const currentSeed = { ...legacySeed, nodeId: second.id };
+      const centers = (seed: typeof legacySeed | typeof currentSeed) => {
+        // Simulate a persisted row from before nodeId was required by the engine types.
+        graph.stats.topScoringNodes = [seed] as typeof graph.stats.topScoringNodes;
+        storage.saveGraph(graph);
+        invalidate(graphId!);
+        return [architectureBrief, onboardingTour].map(query =>
+          query(graphId!, { maxModules: 1 }).modules[0]?.centerId);
+      };
+      expect(centers(currentSeed)).toEqual([second.id, second.id]);
+      expect(centers(legacySeed)).toEqual([first.id, first.id]);
+    } finally {
+      if (graphId) {
+        invalidate(graphId);
+        storage.deleteGraph(graphId);
+      }
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  }, 120_000);
+});
 
 describe("callOrder reaches the MCP output", () => {
   test("packet and node detail expose declared call order", async () => {
@@ -81,7 +119,7 @@ describe("callOrder reaches the MCP output", () => {
         "1-20"
       );
       expect(rendered).toMatch(/CALLEES \d+\n  #1 first/);
-      expect(rendered).toContain("ORDER #n = position of the call inside this node");
+      expect(rendered).toContain("ORDER #n = source position within the caller, not runtime order");
 
       const ordered = (detail.metadata?.resolvedCalls ?? []).filter((c) => c.firstOrder !== undefined);
       expect(ordered.length).toBeGreaterThanOrEqual(3);

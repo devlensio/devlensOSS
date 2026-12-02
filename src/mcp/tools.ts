@@ -99,8 +99,8 @@ function parseNodeSpan(span: string): { startLine: number; endLine: number } {
 /** One-line legend so an agent can read `#n` and the marker tokens without a
  *  second call. Emitted only when the response actually carries ordering data. */
 export const ORDER_LEGEND =
-  "ORDER #n = position of the call inside this node; markers: await, conc (parallel), " +
-  "defer:X (runs after return), repeat, maybe (conditional), xN (called N times), hook";
+  "ORDER #n = source position within the caller, not runtime order; markers: await, conc (concurrent), " +
+  "defer:X (callback/lifecycle timing), repeat (loop), maybe (conditional), xN (static sites), hook";
 
 /** Occurrence cap for the CALLS section. The node's call list is a map, not a
  *  transcript; the tail is a hint, like every other section in this file. */
@@ -227,27 +227,18 @@ export function registerTools(server: McpServer) {
     "resolve_context",
     {
       description:
-        "Start here when you need to LOCATE a symbol or EXPLAIN how something works. " +
-        "One call returns a task-shaped packet: ranked nodes with one-line meanings, call flow in execution order, " +
-        "involved files, code bodies of the top 10 nodes, security flags, and an id map, within a token budget. " +
-        "FLOW edges carry the position inside the caller: -calls[#3]->  (repeats as [#1,#3]), executed-after-return " +
-        "as -calls[defer:X]->, parallel as -calls[conc]->, plus at=file:line for the real call site, so you do not " +
-        "need a second call to establish what runs in what order. " +
-        "NOT the right tool for dependency or impact lists: if the question is who calls/uses/imports X, what depends " +
-        "on X, or what breaks if X changes, call blast_radius instead - the packet shows one neighbourhood, not the " +
-        "complete dependent set. " +
-        "For a definition question the answer is the file that DECLARES the symbol (plus explicit re-exports); its " +
-        "callers and importers are context, not part of the answer. " +
-        "Sections are ranked and may be truncated; a TRUNCATED banner means call blast_radius or get_node for the rest. " +
-        "Intents: pinpoint, reference-list, flow, overview, concept, security-audit, exploratory (default). " +
-        "The repo is resolved from the working folder — no graphId needed.",
+        "Locate a definition or explain an unfamiliar feature. Set intent='flow' to trace relationships in the analyzed snapshot. " +
+        "Returns a ranked text packet with nodes, files, typed edges, selected source and an IDMAP of full node IDs. " +
+        "In FLOW, #n is a caller-local source position, not runtime order; at=path:line identifies a recorded call site. " +
+        "Use get_node for a specific node or source window, and blast_radius for dependencies within a radius. " +
+        "The packet is a shortlist, not an exhaustive reference search.",
       annotations: { readOnlyHint: true, idempotentHint: true },
       inputSchema: {
         task: z.string().min(1).describe("The actual question or task, in plain words"),
         intent: z.enum(["pinpoint", "reference-list", "flow", "overview", "concept", "security-audit", "exploratory"]).optional().describe("Default exploratory"),
         focus: z.array(z.string()).optional().describe("nodeIds, symbol names or filePaths to center the packet on"),
         tokenBudget: z.number().optional().describe("500..100000; default scales with repo size. Code bodies ride on top of this budget."),
-        repoPath: z.string().optional().describe("Only needed when several repos are analyzed and the working folder is ambiguous"),
+        repoPath: z.string().optional().describe("Local repo path when the server cannot infer the right checkout"),
         commitHash: z.string().optional().describe("Defaults to latest analyzed commit"),
       },
     },
@@ -264,9 +255,9 @@ export function registerTools(server: McpServer) {
     "find_symbols",
     {
       description:
-        "Cheap symbol lookup by name, path fragment, or concept words (lexical BM25F). " +
-        "Returns ranked nodeIds with path:line refs — no code, no structure. " +
-        "Use it to locate a symbol; use resolve_context when you need meaning, flow, or code.",
+        "Look up a known identifier, path fragment, or concept with local lexical search. " +
+        "Returns ranked names, kinds and declaration locations without source or relationships. " +
+        "Use resolve_context for explanation, flow or full node IDs in IDMAP.",
       annotations: { readOnlyHint: true, idempotentHint: true },
       inputSchema: {
         query: z.string().min(1).describe("Symbol name, identifier, path fragment, or concept words"),
@@ -288,16 +279,15 @@ export function registerTools(server: McpServer) {
     "get_node",
     {
       description:
-        "Full detail for ONE node: technical/business/security summaries, callers (who uses it), callees in execution " +
-        "order (what it calls, with #n, line and control-flow markers such as await, defer:X, conc, repeat, maybe), " +
-        "and its own call sites. " +
-        "Pass a nodeId from resolve_context/find_symbols, or a symbol name to auto-locate. " +
-        "include=['code'] adds the raw source (first 120 lines; page with codeLines=[start,end]). " +
-        "Prefer this over reading whole files.",
+        "Inspect one node by full nodeId or search for it by name. Prefer the full ID when names collide. " +
+        "By default shows available summaries, metadata, callers and callees. CALLS (with metadata) lists recorded " +
+        "source occurrences, including unresolved ones; CALLEES lists graph targets. #n is lexical within the caller, " +
+        "not runtime order. Reference lines locate related nodes; CALLS lines locate occurrences. " +
+        "Use include=['code'] for source, then codeLines=[start,end] to page it.",
       annotations: { readOnlyHint: true, idempotentHint: true },
       inputSchema: {
         node: z.string().min(1).describe("nodeId, or a symbol/file name to locate first"),
-        include: z.array(z.enum(["metadata", "callers", "callees", "technical", "business", "security", "code"])).optional().describe("Default: summaries + callers + callees. Add 'code' for raw source."),
+        include: z.array(z.enum(["metadata", "callers", "callees", "technical", "business", "security", "code"])).optional().describe("Sections to return. Default: metadata (including CALLS), callers, callees and available summaries. If provided, only selected sections are returned."),
         codeLines: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional().describe("With include:['code'] — absolute 1-based [start, end] file lines. Defaults to the first 120 lines of the node; max 400 per call. Follow the banner's next hint to page."),
         edgeTypes: z.array(z.string()).optional().describe("Restrict callers/callees to these edge types"),
         repoPath: z.string().optional(),
@@ -348,16 +338,11 @@ export function registerTools(server: McpServer) {
     "blast_radius",
     {
       description:
-        "Use this for EVERY dependency or impact question: who calls X, who uses X, who imports X, what depends on X, " +
-        "what breaks if X changes, every reference to X, callers/consumers of X. It returns the COMPLETE reachable set " +
-        "as compact file:line refs, not a ranked neighbourhood, which is why it answers these questions when " +
-        "resolve_context cannot. Default direction is UPSTREAM (the dependents that break); direction='downstream' " +
-        "is what X itself depends on. radius controls hops (default 2; hub-fanout auto-caps at 1 unless explicit). " +
-        "Pass from+to commit hashes instead of a target to diff two analyzed commits with per-change impact. " +
-        "If the question enumerates files and the answer needs more than ~5 of them, this is the tool, not grep. " +
-        "When the question is which files use/call/import X, answer with EXACTLY the files this returns " +
-        "(plus the declaring file only if the question also asks where X is defined). Do not add files from " +
-        "a resolve_context packet that this list does not contain.",
+        "Inspect graph dependencies within a hop radius. Upstream (default) lists potential dependents; " +
+        "downstream lists dependencies; both gives both views. These are static relationships, not guaranteed " +
+        "breakages or every text reference. Use a full ID for an ambiguous name. " +
+        "Provide from and to instead of target to compare analyzed commits. Use resolve_context(intent='flow') " +
+        "for a walkthrough with source positions.",
       annotations: { readOnlyHint: true, idempotentHint: true },
       inputSchema: {
         target: z.string().optional().describe("nodeId, symbol name, or file path (required unless from/to given)"),
@@ -387,7 +372,7 @@ export function registerTools(server: McpServer) {
           return lines.join("\n");
         }
         if (!target) {
-          throw new q.DevLensError("VALIDATION_FAILED", "impact needs `target` (symbol/nodeId/path) or a commit range (from+to).");
+          throw new q.DevLensError("VALIDATION_FAILED", "blast_radius needs `target` (symbol/nodeId/path) or a commit range (from+to).");
         }
         // Resolve target: nodeId, else symbol name, else file path.
         let nodeId = target;
@@ -433,7 +418,7 @@ export function registerTools(server: McpServer) {
         action: z.enum(["list", "analyze", "freshness", "health"]).describe("list | analyze | freshness | health"),
         path: z.string().optional().describe("For analyze: local repo path (or GitHub URL with isGithubRepo=true)"),
         isGithubRepo: z.boolean().optional().describe("For analyze: path is a GitHub URL"),
-        repoPath: z.string().optional().describe("For freshness/health: disambiguate the graph"),
+        repoPath: z.string().optional().describe("Required for freshness and health; get a repo path from action=list"),
       },
     },
     async ({ action, path: analyzePath, isGithubRepo, repoPath }) =>

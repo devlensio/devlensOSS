@@ -69,8 +69,8 @@ export interface PacketNode {
 /** One-line FLOW legend, printed once when any edge carries a position or flag,
  *  so an agent reads `[#3 await]` without spending another call on docs. */
 export const FLOW_LEGEND =
-  "LEGEND [#n]=position inside caller, defer:X=runs after return, conc=parallel, " +
-  "repeat=loop, maybe=conditional, xN=called N times";
+  "LEGEND [#n]=source position within caller, not runtime order; defer:X=callback/lifecycle timing, " +
+  "await=wait, conc=concurrent, repeat=loop, maybe=conditional, xN=static sites";
 
 export interface PacketEdge {
   from: string;
